@@ -5,7 +5,9 @@
 # Settings -> Wheels index to   https://<owner>.github.io/<repo>/simple/
 # One-time: Settings -> Pages -> Source: "Deploy from a branch", branch gh-pages (created by the first run).
 # Extension modules carry their Python tag in the file name, so both builds unzip into the same folder.
-# Pure-Python packages need no building (PyForge takes them from PyPI).
+# Each requested package's dependencies are resolved first (tools/resolve_deps.py), and every one without a
+# pure-Python wheel on PyPI is built too, so installing one package finds the whole tree in the index.
+# Pure-Python packages that already have a wheel on PyPI need no building (PyForge takes them from there).
 name: Build wheels
 on:
   workflow_dispatch:
@@ -34,8 +36,10 @@ jobs:
           if [ -n "$(printf '%s' "$PACKAGES" | tr -d '[:space:]')" ]; then printf '%s\n' "$PACKAGES" > req.txt; else cp wanted.txt req.txt; fi
           echo "Building:"; cat req.txt
       - run: pip install "cibuildwheel>=3.2"
+      - name: Add the dependencies that need building
+        run: python tools/resolve_deps.py req.txt req_all.txt
       - name: Build (Python 3.14, Kivy preview)
-        run: python tools/build_wheels.py req.txt wheelhouse
+        run: python tools/build_wheels.py req_all.txt wheelhouse
       - uses: actions/upload-artifact@v4
         with: { name: wheels-kivy, path: wheelhouse/*.whl }
 
@@ -59,6 +63,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y patch patchelf
           git clone --depth 1 https://github.com/chaquo/chaquopy chaquopy
           pip install -r chaquopy/server/pypi/requirements.txt packaging
+          python tools/resolve_deps.py req.txt req_all.txt
           # build-wheel.py looks for the target in a Maven layout under chaquopy/maven. target/download-target.sh
           # downloaded the files fine but not into that folder (the build failed with "No such file or directory:
           # .../chaquopy/maven/com/chaquo/python/target"), so fetch the same files into it ourselves.
@@ -79,7 +84,7 @@ jobs:
       - name: Build (Python 3.12, PyForge's own)
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          python tools/build_chaquopy_wheels.py req.txt wheelhouse chaquopy
+          python tools/build_chaquopy_wheels.py req_all.txt wheelhouse chaquopy
       - uses: actions/upload-artifact@v4
         with: { name: wheels-chaquopy, path: wheelhouse/*.whl }
 

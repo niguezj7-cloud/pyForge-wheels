@@ -25,6 +25,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+NATIVE_INDEX = "https://chaquo.com/pypi-13.1/"  # what PyForge's Pip also reads
 PYTHON = "3.12"
 ABI = "arm64-v8a"
 
@@ -108,6 +109,35 @@ def sdist_names(data, filename):
         return t.getnames()
 
 
+def on_chaquopy_index(name, version, fetch=None):
+    """True when Chaquopy's own index serves this version as an Android cp312 arm64 wheel (PyForge installs it from there)."""
+    import html.parser
+
+    class Links(html.parser.HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.links = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                self.links += [v for k, v in attrs if k == "href" and v]
+
+    fetch = fetch or (lambda url: urllib.request.urlopen(url, timeout=60).read())
+    try:
+        page = fetch(f"{NATIVE_INDEX}{norm(name)}/").decode("utf-8", "replace")
+    except Exception:
+        return False
+    p = Links()
+    p.feed(page)
+    for href in p.links:
+        fn = href.partition("#")[0].rsplit("/", 1)[-1]
+        parts = fn[:-4].split("-") if fn.endswith(".whl") else []
+        if len(parts) >= 5 and parts[1] == version and "cp312" in parts[-3] and "android" in parts[-1] \
+                and parts[-1].endswith("arm64_v8a"):
+            return True
+    return False
+
+
 def write_recipe(pypi_dir, name, version, git=None, tag=None):
     d = Path(pypi_dir) / "packages" / norm(name)
     d.mkdir(parents=True, exist_ok=True)
@@ -123,6 +153,9 @@ def build_one(req, pypi_dir, out):
     pypi_dir = Path(pypi_dir)
     name, version, sdist = newest_release(req)
     override = load_overrides().get(norm(name))
+    if not override and on_chaquopy_index(name, version):
+        print(f"{name} {version} is already on Chaquopy's index: nothing to build for PyForge's own Python", flush=True)
+        return None
     if not override and sdist:
         data = urllib.request.urlopen(sdist, timeout=120).read()
         if looks_pure(sdist_names(data, sdist)):
@@ -167,7 +200,7 @@ def main(argv):
             print(f"FAILED {req}: {e}", flush=True)
             failed.append(req)
     print("\nBuilt:", ", ".join(built) or "-")
-    print("Skipped (pure Python):", ", ".join(skipped) or "-")
+    print("Skipped (pure Python or already on Chaquopy):", ", ".join(skipped) or "-")
     print("Failed:", ", ".join(failed) or "-")
     return 1 if reqs and not built and not skipped else 0
 
