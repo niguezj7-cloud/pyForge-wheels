@@ -70,6 +70,12 @@ jobs:
           done
           curl -fsSL -o "$dest/target-$TARGET.pom" "$base/target-$TARGET.pom"
           ls -l "$dest"
+          # build-wheel.py creates libpython.so twice with `ln -s`; the second one fails with "Already exists".
+          # A shim earlier on PATH makes every `ln` here overwrite (-f), which is what the tool means.
+          mkdir -p "$HOME/shim"
+          printf '#!/bin/sh\nexec %s -f "$@"\n' "$(command -v ln)" > "$HOME/shim/ln"
+          chmod +x "$HOME/shim/ln"
+          echo "$HOME/shim" >> "$GITHUB_PATH"
       - name: Build (Python 3.12, PyForge's own)
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
