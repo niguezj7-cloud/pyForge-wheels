@@ -127,6 +127,10 @@ def resolve(requirements, fetch=default_fetch, log=print):
             asked.add(key)
         if key in PROVIDED or state.get(key):
             return
+        if key.startswith("chaquopy-"):  # Chaquopy's own native-library packages: not on PyPI, only on its index
+            log(f"{req.name}: Chaquopy's own library package, not buildable from PyPI, skipped")
+            state[key] = 2
+            return
         state[key] = 1
         rel = pick_release(req, fetch)
         if rel is None:

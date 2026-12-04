@@ -10,6 +10,8 @@ wheel to the output folder. A failure is reported and does not stop the others. 
 SDK (ANDROID_HOME), ``patch``, ``patchelf``, the tool's requirements.txt and the Chaquopy target downloaded
 (see .github/workflows/build-wheels.yml). Packages whose own build needs other compiled packages (scipy needs
 numpy, say) need those built first and put in the checkout's ``server/pypi/dist/<name>``.
+Where Chaquopy's own checkout already has a recipe for a package, that recipe is used as is (it pins the version its
+patches fit and lists the C libraries it needs); a requirement that version doesn't satisfy is reported.
 Pure-Python packages are skipped here: build_wheels.py (the kivy job) makes their ``py3-none-any`` wheel,
 which serves both Pythons. overrides.json (see build_wheels.py) can name a git source for a package.
 Exit code: 0 = at least one wheel built or skipped (or nothing was asked), 1 = every package failed.
@@ -138,6 +140,20 @@ def on_chaquopy_index(name, version, fetch=None):
     return False
 
 
+def existing_recipe_version(pypi_dir, name):
+    """Version pinned by Chaquopy's own recipe for this package, or None when the checkout has no recipe for it.
+
+    Chaquopy ships tested recipes (patches, the C libraries a package needs, a version the patches fit) for the hard
+    packages: numpy, opencv, cffi, ... Overwriting one with a generated recipe loses all of that."""
+    f = Path(pypi_dir) / "packages" / norm(name) / "meta.yaml"
+    if not f.is_file():
+        return None
+    text = f.read_text(encoding="utf-8")
+    m = (re.search(r"\{%-?\s*set\s+version\s*=\s*[\"']([^\"']+)[\"']", text)
+         or re.search(r"^\s*version:\s*[\"']?([^\"'\s{#]+)", text, re.M))
+    return m.group(1) if m else ""
+
+
 def write_recipe(pypi_dir, name, version, git=None, tag=None):
     d = Path(pypi_dir) / "packages" / norm(name)
     d.mkdir(parents=True, exist_ok=True)
@@ -150,23 +166,38 @@ def write_recipe(pypi_dir, name, version, git=None, tag=None):
 
 def build_one(req, pypi_dir, out):
     """Wheel names copied to `out` for one requirement; raises on failure."""
+    from packaging.requirements import Requirement
     pypi_dir = Path(pypi_dir)
-    name, version, sdist = newest_release(req)
-    override = load_overrides().get(norm(name))
-    if not override and on_chaquopy_index(name, version):
-        print(f"{name} {version} is already on Chaquopy's index: nothing to build for PyForge's own Python", flush=True)
-        return None
-    if not override and sdist:
-        data = urllib.request.urlopen(sdist, timeout=120).read()
-        if looks_pure(sdist_names(data, sdist)):
-            print(f"{name} {version} is pure Python: the kivy job builds its py3-none-any wheel (it serves both Pythons)",
+    wanted = Requirement(req)
+    override = load_overrides().get(norm(wanted.name))
+    have = None if override else existing_recipe_version(pypi_dir, wanted.name)
+    if have is not None:  # Chaquopy's own recipe: use it as is, at the version it pins
+        name = wanted.name
+        if have and not wanted.specifier.contains(have, prereleases=True):
+            raise RuntimeError(f"Chaquopy's own recipe builds {name} {have}, which does not satisfy "
+                               f"{wanted.specifier}; a newer version needs a newer recipe from Chaquopy")
+        if have and on_chaquopy_index(name, have):
+            print(f"{name} {have} (Chaquopy's recipe) is already on Chaquopy's index: PyForge installs it from there",
                   flush=True)
             return None
-    if override:
-        tag = override.get("tag", "{version}").format(version=version)
-        write_recipe(pypi_dir, name, version, override["git"], tag)
+        print(f"using Chaquopy's own recipe for {name} {have}", flush=True)
     else:
-        write_recipe(pypi_dir, name, version)
+        name, version, sdist = newest_release(req)
+        if not override and on_chaquopy_index(name, version):
+            print(f"{name} {version} is already on Chaquopy's index: nothing to build for PyForge's own Python",
+                  flush=True)
+            return None
+        if not override and sdist:
+            data = urllib.request.urlopen(sdist, timeout=120).read()
+            if looks_pure(sdist_names(data, sdist)):
+                print(f"{name} {version} is pure Python: the kivy job builds its py3-none-any wheel "
+                      "(it serves both Pythons)", flush=True)
+                return None
+        if override:
+            tag = override.get("tag", "{version}").format(version=version)
+            write_recipe(pypi_dir, name, version, override["git"], tag)
+        else:
+            write_recipe(pypi_dir, name, version)
     dist = pypi_dir / "dist"
     before = set(dist.rglob("*.whl")) if dist.exists() else set()
     subprocess.run([sys.executable, "build-wheel.py", "--python", PYTHON, "--abi", ABI, norm(name)],

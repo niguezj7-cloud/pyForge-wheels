@@ -6,8 +6,8 @@
 One requirement per line (``#`` starts a comment). Each one: its source distribution is downloaded from
 PyPI and built with cibuildwheel's Android support. A pure-Python package (cibuildwheel refuses those) is built
 as a ``py3-none-any`` wheel instead, which serves both of PyForge's Pythons. A package whose source
-distribution is incomplete can name a git source in ``overrides.json`` (see below). A failure is reported
-and does not stop the others. Needs ``pip install cibuildwheel`` and, on the CI runner, the Android SDK.
+distribution is incomplete can name a git source in ``overrides.json`` (see below). A package with a file in recipes/ gets its before-build step (for C libraries it needs).
+A failure is reported and does not stop the others. Needs ``pip install cibuildwheel`` and, on the CI runner, the Android SDK.
 Exit code: 0 = at least one wheel built (or nothing was asked), 1 = every package failed.
 
 overrides.json: {"pillow": {"git": "https://github.com/python-pillow/Pillow.git", "tag": "{version}"}}
@@ -46,6 +46,19 @@ def load_overrides(path="overrides.json"):
     except FileNotFoundError:
         return {}
     return {norm(k): v for k, v in data.items() if isinstance(v, dict)}
+
+
+RECIPES = Path(__file__).resolve().parent.parent / "recipes"
+
+
+def load_recipe(name, folder=None):
+    """recipes/<name>.json as a dict of cibuildwheel settings ({} when the package has none)."""
+    folder = Path(folder or RECIPES)
+    try:
+        data = json.loads((folder / f"{norm(name)}.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    return {k: v.replace("{recipes}", str(folder.resolve())) for k, v in data.items() if isinstance(v, str)}
 
 
 def sdist_version(filename):
@@ -100,6 +113,13 @@ def build_one(req, work, out):
         source = checkout
     names = set(p.name for p in Path(out).glob("*.whl"))
     env = dict(os.environ, CIBW_BUILD=BUILD)
+    recipe = load_recipe(name)
+    if recipe.get("before_build"):
+        env["CIBW_BEFORE_BUILD"] = recipe["before_build"]
+    if recipe.get("environment"):
+        env["CIBW_ENVIRONMENT"] = recipe["environment"]
+    if recipe:
+        print(f"using recipe recipes/{name}.json", flush=True)
     rc, text = run_tee([sys.executable, "-m", "cibuildwheel", "--platform", "android", "--archs", "arm64_v8a",
                         "--output-dir", str(out), str(source)], env=env)
     if rc != 0:
