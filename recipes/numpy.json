@@ -1,0 +1,2 @@
+{"before_build": "true",
+ "config_settings": "setup-args=-Dallow-noblas=true setup-args=-Duse-ilp64=false build-dir=build"}

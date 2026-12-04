@@ -154,6 +154,14 @@ def build_one(req, work, out):
         env["CIBW_BEFORE_BUILD"] = recipe["before_build"]
     if recipe.get("environment"):
         env["CIBW_ENVIRONMENT"] = recipe["environment"]
+    if recipe.get("config_settings"):  # replaces the package's own [tool.cibuildwheel] config-settings
+        env["CIBW_CONFIG_SETTINGS"] = recipe["config_settings"]
+    # Android tests need an emulator, and projects such as numpy and pandas configure test commands: never run them.
+    env["CIBW_TEST_SKIP"] = "*"
+    # Wheels built earlier in this run (a package's dependencies come first) are what cibuildwheel's
+    # "Installing xbuild-files for numpy" and the build requirements must find, e.g. pandas needs numpy's Android wheel.
+    find_links = [str(Path(out).resolve())] + [x for x in os.environ.get("PIP_FIND_LINKS", "").split() if x]
+    env["PIP_FIND_LINKS"] = " ".join(find_links)
     # Every wheel goes through recipes/repair.sh: libraries a recipe built (listed in the PYFORGE_LIBDIRS file) are
     # bundled into the wheel. A recipe can replace the whole command with a "repair_wheel" entry.
     libdirs = Path(work) / f"libdirs-{name}.txt"
