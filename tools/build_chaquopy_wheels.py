@@ -10,14 +10,19 @@ wheel to the output folder. A failure is reported and does not stop the others. 
 SDK (ANDROID_HOME), ``patch``, ``patchelf``, the tool's requirements.txt and the Chaquopy target downloaded
 (see .github/workflows/build-wheels.yml). Packages whose own build needs other compiled packages (scipy needs
 numpy, say) need those built first and put in the checkout's ``server/pypi/dist/<name>``.
-Exit code: 0 = at least one wheel built (or nothing was asked), 1 = every package failed.
+Pure-Python packages are skipped here: build_wheels.py (the kivy job) makes their ``py3-none-any`` wheel,
+which serves both Pythons. overrides.json (see build_wheels.py) can name a git source for a package.
+Exit code: 0 = at least one wheel built or skipped (or nothing was asked), 1 = every package failed.
 """
+import io
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
 PYTHON = "3.12"
@@ -26,6 +31,14 @@ ABI = "arm64-v8a"
 
 def norm(name):
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def load_overrides(path="overrides.json"):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    return {norm(k): v for k, v in data.items() if isinstance(v, dict)}
 
 
 def read_requirements(path):
@@ -37,8 +50,8 @@ def read_requirements(path):
     return out
 
 
-def newest_version(req_text, fetch=None):
-    """(name, version): the newest PyPI release with a source distribution that satisfies the requirement."""
+def newest_release(req_text, fetch=None):
+    """(name, version, sdist url): the newest PyPI release with a source distribution that satisfies the requirement."""
     from packaging.requirements import Requirement
     from packaging.version import InvalidVersion, Version
     req = Requirement(req_text)
@@ -54,28 +67,73 @@ def newest_version(req_text, fetch=None):
             continue
         if not req.specifier.contains(v, prereleases=True):
             continue
-        if not any(f["packagetype"] == "sdist" and not f.get("yanked") for f in files):
+        sdist = next((f for f in files if f["packagetype"] == "sdist" and not f.get("yanked")), None)
+        if sdist is None:
             continue
-        if best is None or v > best:
-            best = v
+        if best is None or v > best[0]:
+            best = (v, sdist.get("url", ""))
     if best is None:
         raise RuntimeError(f"no source release of {req.name} matches {req.specifier or 'any version'}")
-    return req.name, str(best)
+    return req.name, str(best[0]), best[1]
 
 
-def write_recipe(pypi_dir, name, version):
+def newest_version(req_text, fetch=None):
+    """(name, version) of newest_release."""
+    name, version, _ = newest_release(req_text, fetch)
+    return name, version
+
+
+COMPILED_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".pyx", ".pxd", ".rs", ".f", ".f90", ".f95", ".pyf")
+COMPILED_NAMES = {"cargo.toml", "cmakelists.txt", "meson.build"}
+SKIP_DIRS = {"doc", "docs", "test", "tests", "example", "examples"}
+
+
+def looks_pure(member_names):
+    """True when a source distribution has nothing to compile (no C/C++/Cython/Rust/Fortran sources)."""
+    for n in member_names:
+        parts = n.replace("\\", "/").split("/")[1:]  # drop the top folder
+        if not parts or any(p.lower() in SKIP_DIRS for p in parts[:-1]):
+            continue
+        base = parts[-1].lower()
+        if base in COMPILED_NAMES or base.endswith(COMPILED_SUFFIXES):
+            return False
+    return True
+
+
+def sdist_names(data, filename):
+    """File names inside a downloaded sdist (.tar.gz/.tgz/.zip)."""
+    if filename.endswith(".zip"):
+        return zipfile.ZipFile(io.BytesIO(data)).namelist()
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        return t.getnames()
+
+
+def write_recipe(pypi_dir, name, version, git=None, tag=None):
     d = Path(pypi_dir) / "packages" / norm(name)
     d.mkdir(parents=True, exist_ok=True)
-    (d / "meta.yaml").write_text(f"package:\n  name: {norm(name)}\n  version: \"{version}\"\n\nbuild:\n  number: 0\n",
-                                 encoding="utf-8")
+    text = f"package:\n  name: {norm(name)}\n  version: \"{version}\"\n\n"
+    if git:  # the sdist is incomplete: build from the project's git checkout
+        text += f"source:\n  git_url: {git}\n  git_rev: \"{tag or version}\"\n\n"
+    (d / "meta.yaml").write_text(text + "build:\n  number: 0\n", encoding="utf-8")
     return d
 
 
 def build_one(req, pypi_dir, out):
     """Wheel names copied to `out` for one requirement; raises on failure."""
     pypi_dir = Path(pypi_dir)
-    name, version = newest_version(req)
-    write_recipe(pypi_dir, name, version)
+    name, version, sdist = newest_release(req)
+    override = load_overrides().get(norm(name))
+    if not override and sdist:
+        data = urllib.request.urlopen(sdist, timeout=120).read()
+        if looks_pure(sdist_names(data, sdist)):
+            print(f"{name} {version} is pure Python: the kivy job builds its py3-none-any wheel (it serves both Pythons)",
+                  flush=True)
+            return None
+    if override:
+        tag = override.get("tag", "{version}").format(version=version)
+        write_recipe(pypi_dir, name, version, override["git"], tag)
+    else:
+        write_recipe(pypi_dir, name, version)
     dist = pypi_dir / "dist"
     before = set(dist.rglob("*.whl")) if dist.exists() else set()
     subprocess.run([sys.executable, "build-wheel.py", "--python", PYTHON, "--abi", ABI, norm(name)],
@@ -96,17 +154,22 @@ def main(argv):
     reqs, out, checkout = read_requirements(argv[1]), Path(argv[2]), Path(argv[3])
     pypi_dir = checkout / "server" / "pypi"
     out.mkdir(parents=True, exist_ok=True)
-    built, failed = [], []
+    built, skipped, failed = [], [], []
     for req in reqs:
         print(f"\n=== {req} (Chaquopy {PYTHON}) ===", flush=True)
         try:
-            built += build_one(req, pypi_dir, out)
+            got = build_one(req, pypi_dir, out)
+            if got is None:
+                skipped.append(req)
+            else:
+                built += got
         except Exception as e:  # noqa: report and carry on
             print(f"FAILED {req}: {e}", flush=True)
             failed.append(req)
     print("\nBuilt:", ", ".join(built) or "-")
+    print("Skipped (pure Python):", ", ".join(skipped) or "-")
     print("Failed:", ", ".join(failed) or "-")
-    return 1 if reqs and not built else 0
+    return 1 if reqs and not built and not skipped else 0
 
 
 if __name__ == "__main__":

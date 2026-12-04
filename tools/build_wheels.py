@@ -4,17 +4,30 @@
     python3 tools/build_wheels.py wanted.txt wheelhouse
 
 One requirement per line (``#`` starts a comment). Each one: its source distribution is downloaded from
-PyPI and built with cibuildwheel's Android support. A failure is reported and does not stop the others.
-Needs ``pip install cibuildwheel`` and, on the CI runner, the Android SDK that ubuntu-latest has.
+PyPI and built with cibuildwheel's Android support. A pure-Python package (cibuildwheel refuses those) is built
+as a ``py3-none-any`` wheel instead, which serves both of PyForge's Pythons. A package whose source
+distribution is incomplete can name a git source in ``overrides.json`` (see below). A failure is reported
+and does not stop the others. Needs ``pip install cibuildwheel`` and, on the CI runner, the Android SDK.
 Exit code: 0 = at least one wheel built (or nothing was asked), 1 = every package failed.
+
+overrides.json: {"pillow": {"git": "https://github.com/python-pillow/Pillow.git", "tag": "{version}"}}
+(the sdist of such a package lacks files its build needs; the tag is the version found on PyPI).
 """
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 BUILD = "cp314-android_arm64_v8a"
+PURE_MARKER = "pure Python wheel was generated"  # cibuildwheel's message for a package with nothing to compile
+
+
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def read_requirements(path):
@@ -26,8 +39,49 @@ def read_requirements(path):
     return out
 
 
+def load_overrides(path="overrides.json"):
+    """{normalized name: {"git": url, "tag": template}}; an absent file means none."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    return {norm(k): v for k, v in data.items() if isinstance(v, dict)}
+
+
+def sdist_version(filename):
+    """'pillow-13.0.0.tar.gz' -> '13.0.0'."""
+    stem = re.sub(r"\.(tar\.gz|tar\.bz2|tar\.xz|tgz|zip)$", "", Path(filename).name)
+    return stem.rsplit("-", 1)[1]
+
+
+def run_tee(cmd, env=None, cwd=None):
+    """Run, echo the output as it comes, and also return it: (exit code, text)."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                         env=env, cwd=cwd)
+    lines = []
+    for line in p.stdout:
+        print(line, end="", flush=True)
+        lines.append(line)
+    p.wait()
+    return p.returncode, "".join(lines)
+
+
+def build_pure(source, out):
+    """py3-none-any wheel of a pure-Python source (sdist file or folder); raises if it is not pure."""
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", tmp, str(source)], check=True)
+        wheels = sorted(Path(tmp).glob("*.whl"))
+        if not wheels or not all(w.name.endswith("-none-any.whl") for w in wheels):
+            raise RuntimeError("not a pure-Python package after all: " + ", ".join(w.name for w in wheels))
+        for w in wheels:
+            shutil.copy2(w, Path(out) / w.name)
+        return [w.name for w in wheels]
+
+
 def build_one(req, work, out):
     """Wheel file names added to `out` for one requirement; raises on failure."""
+    from packaging.requirements import Requirement
+    name = norm(Requirement(req).name)
     src = Path(work) / "sdist"
     src.mkdir(parents=True, exist_ok=True)
     before = set(src.iterdir())
@@ -36,10 +90,23 @@ def build_one(req, work, out):
     sdists = [p for p in src.iterdir() if p not in before]
     if not sdists:
         raise RuntimeError("no source distribution downloaded")
+    source = sdists[0]
+    override = load_overrides().get(name)
+    if override:  # the sdist is incomplete: build from the project's git checkout at the same version
+        version = sdist_version(source)
+        checkout = Path(work) / f"git-{name}"
+        tag = override.get("tag", "{version}").format(version=version)
+        subprocess.run(["git", "clone", "--depth", "1", "--branch", tag, override["git"], str(checkout)], check=True)
+        source = checkout
     names = set(p.name for p in Path(out).glob("*.whl"))
     env = dict(os.environ, CIBW_BUILD=BUILD)
-    subprocess.run([sys.executable, "-m", "cibuildwheel", "--platform", "android", "--archs", "arm64_v8a",
-                    "--output-dir", str(out), str(sdists[0])], check=True, env=env)
+    rc, text = run_tee([sys.executable, "-m", "cibuildwheel", "--platform", "android", "--archs", "arm64_v8a",
+                        "--output-dir", str(out), str(source)], env=env)
+    if rc != 0:
+        if PURE_MARKER in text:
+            print(f"{req}: pure Python, building a py3-none-any wheel instead", flush=True)
+            return build_pure(source, out)
+        raise RuntimeError(f"cibuildwheel exited with {rc}")
     return sorted(p.name for p in Path(out).glob("*.whl") if p.name not in names)
 
 
