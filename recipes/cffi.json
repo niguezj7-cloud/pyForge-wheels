@@ -1,1 +1,1 @@
-{"before_build": "bash {recipes}/libffi.sh"}
+{"before_build": "FFI_SHARED=1 bash {recipes}/libffi.sh"}

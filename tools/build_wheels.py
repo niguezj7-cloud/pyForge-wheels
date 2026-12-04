@@ -112,10 +112,15 @@ SYSTEM_LIBS = re.compile(r"^(libc|libm|libdl|liblog|libz|libpython3[\d.]*|liband
 
 
 def check_wheel(wheel):
-    """Raise when an extension in the wheel needs a shared library nobody will provide (e.g. libffi.so)."""
+    """Raise when an extension in the wheel needs a shared library nobody will provide (e.g. libffi.so).
+
+    A library the repair step bundled (e.g. cffi.libs/libffi-c0159df4.so) is provided: it sits in the wheel."""
+    import zipfile
+    with zipfile.ZipFile(wheel) as z:
+        bundled = {Path(n).name for n in z.namelist() if n.endswith(".so")}
     bad = {}
     for member, libs in needed_libs(wheel).items():
-        missing = [l for l in libs if not SYSTEM_LIBS.match(l)]
+        missing = [l for l in libs if not SYSTEM_LIBS.match(l) and l not in bundled]
         if missing:
             bad[member] = missing
     if bad:
@@ -149,6 +154,13 @@ def build_one(req, work, out):
         env["CIBW_BEFORE_BUILD"] = recipe["before_build"]
     if recipe.get("environment"):
         env["CIBW_ENVIRONMENT"] = recipe["environment"]
+    # Every wheel goes through recipes/repair.sh: libraries a recipe built (listed in the PYFORGE_LIBDIRS file) are
+    # bundled into the wheel. A recipe can replace the whole command with a "repair_wheel" entry.
+    libdirs = Path(work) / f"libdirs-{name}.txt"
+    libdirs.write_text("", encoding="utf-8")
+    env["PYFORGE_LIBDIRS"] = str(libdirs)
+    env["CIBW_REPAIR_WHEEL_COMMAND"] = recipe.get("repair_wheel") or \
+        f"bash {RECIPES.resolve()}/repair.sh {{wheel}} {{dest_dir}} {{ldpaths}}"
     if recipe:
         print(f"using recipe recipes/{name}.json", flush=True)
     rc, text = run_tee([sys.executable, "-m", "cibuildwheel", "--platform", "android", "--archs", "arm64_v8a",

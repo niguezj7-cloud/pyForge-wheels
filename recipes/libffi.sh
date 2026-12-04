@@ -12,6 +12,19 @@ PREFIX="${PKG_CONFIG_LIBDIR%/lib/pkgconfig}"
 cd "$(mktemp -d)"
 curl -fsSL "https://github.com/libffi/libffi/releases/download/v${VERSION}/libffi-${VERSION}.tar.gz" | tar xz
 cd "libffi-${VERSION}"
+if [ "${FFI_SHARED:-0}" = 1 ]; then
+  # Shared build: cffi's _cffi_backend.so gets "NEEDED libffi.so"; recipes/repair.sh then bundles libffi.so into the
+  # wheel (cffi.libs/) and fixes the extension to load it from there.
+  ./configure --host="$CIBW_HOST_TRIPLET" --prefix="$PREFIX" --enable-shared --disable-static --disable-docs
+  make -j"${CPU_COUNT:-2}"
+  make install
+  for d in "$PREFIX/lib" "$PREFIX/lib64"; do
+    if ls "$d"/libffi.so* >/dev/null 2>&1; then echo "$d" >> "${PYFORGE_LIBDIRS:?PYFORGE_LIBDIRS is not set}"; fi
+  done
+  find "$PREFIX" -name 'libffi*.la' -delete || true
+  ls -l "$PREFIX"/lib/libffi* || true
+  exit 0
+fi
 ./configure --host="$CIBW_HOST_TRIPLET" --prefix="$PREFIX" --disable-shared --enable-static --with-pic --disable-docs
 make -j"${CPU_COUNT:-2}"
 make install
