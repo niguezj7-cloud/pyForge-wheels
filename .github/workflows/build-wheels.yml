@@ -59,8 +59,17 @@ jobs:
           sudo apt-get update && sudo apt-get install -y patch patchelf
           git clone --depth 1 https://github.com/chaquo/chaquopy chaquopy
           pip install -r chaquopy/server/pypi/requirements.txt packaging
-          cd chaquopy
-          bash target/download-target.sh "$TARGET"
+          # build-wheel.py looks for the target in a Maven layout under chaquopy/maven. target/download-target.sh
+          # downloaded the files fine but not into that folder (the build failed with "No such file or directory:
+          # .../chaquopy/maven/com/chaquo/python/target"), so fetch the same files into it ourselves.
+          dest="chaquopy/maven/com/chaquo/python/target/$TARGET"
+          base="https://chaquo.com/maven-central/com/chaquo/python/target/$TARGET"
+          mkdir -p "$dest"
+          for f in arm64-v8a.zip x86_64.zip stdlib.zip stdlib-pyc.zip; do
+            curl -fsSL -o "$dest/target-$TARGET-$f" "$base/target-$TARGET-$f"
+          done
+          curl -fsSL -o "$dest/target-$TARGET.pom" "$base/target-$TARGET.pom"
+          ls -l "$dest"
       - name: Build (Python 3.12, PyForge's own)
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
