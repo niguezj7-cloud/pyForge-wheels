@@ -91,6 +91,37 @@ def build_pure(source, out):
         return [w.name for w in wheels]
 
 
+def needed_libs(wheel):
+    """{extension file: [NEEDED library names]} of every .so in a wheel (uses binutils' readelf)."""
+    import zipfile
+    result = {}
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(wheel) as z:
+        for member in z.namelist():
+            if not member.endswith(".so"):
+                continue
+            target = Path(tmp) / Path(member).name
+            target.write_bytes(z.read(member))
+            res = subprocess.run(["readelf", "-d", str(target)], capture_output=True, text=True)
+            result[member] = re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", res.stdout)
+    return result
+
+
+# Libraries every Android device (or the Kivy runtime) provides; anything else a wheel needs must sit inside the wheel.
+SYSTEM_LIBS = re.compile(r"^(libc|libm|libdl|liblog|libz|libpython3[\d.]*|libandroid|libGLESv\d|libEGL|libOpenSLES|"
+                         r"libstdc\+\+|libc\+\+_shared|libjnigraphics|libmediandk|libvulkan)\.so(\.\d+)*$")
+
+
+def check_wheel(wheel):
+    """Raise when an extension in the wheel needs a shared library nobody will provide (e.g. libffi.so)."""
+    bad = {}
+    for member, libs in needed_libs(wheel).items():
+        missing = [l for l in libs if not SYSTEM_LIBS.match(l)]
+        if missing:
+            bad[member] = missing
+    if bad:
+        raise RuntimeError(f"{Path(wheel).name} needs libraries the device does not have: {bad}")
+
+
 def build_one(req, work, out):
     """Wheel file names added to `out` for one requirement; raises on failure."""
     from packaging.requirements import Requirement
@@ -127,7 +158,11 @@ def build_one(req, work, out):
             print(f"{req}: pure Python, building a py3-none-any wheel instead", flush=True)
             return build_pure(source, out)
         raise RuntimeError(f"cibuildwheel exited with {rc}")
-    return sorted(p.name for p in Path(out).glob("*.whl") if p.name not in names)
+    added = sorted(p for p in Path(out).glob("*.whl") if p.name not in names)
+    for w in added:
+        if not w.name.endswith("-none-any.whl"):
+            check_wheel(w)  # a wheel that cannot load on the device must fail here, not on the phone
+    return [p.name for p in added]
 
 
 def main(argv):
