@@ -36,16 +36,40 @@ wheel, so `numpy.json` replaces both (a no-op before-build; `allow-noblas=true`)
 which a cross build cannot do, so the file states it (`IEEE_QUAD_LE` for arm64 Android). Other packages that fail with
 "Can not run test applications in this cross environment" need a similar entry in a cross file.
 
-**Meson packages (numpy, pandas, scipy, ...) and libpython.** An Android extension module must link `libpython3.14.so`
-(the build uses `-Wl,--no-undefined`), and meson does not add it, so every extension fails to link with
-"undefined symbol: PyExc_..." / "PyMem_...". Do NOT pass `-Dc_link_args=-lpython3.14`: it replaces the exported LDFLAGS
-(including the `-L` folder holding libpython) and all meson's own link tests then fail ("unable to find library
--lpython3.14", "Function `sin` not found"). Instead `before_build` runs `recipes/meson-libpython.sh`, which writes a meson
-cross file with the LDFLAGS plus `-lpython3.x`, and `config_settings` passes it: `setup-args=--cross-file={libpython_cross}`
-(`build_wheels.py` fills in the path). Copy both lines for any other meson-based package.
-Note `config_settings` in a recipe REPLACES the project's own, so keep what it set (pandas: `compile-args=-v`).
+**Meson packages (numpy, pandas, scipy, ...) are handled automatically.** `build_wheels.py` reads the package's
+`build-backend` from its sdist; for `mesonpy` it adds, to whatever the recipe says, `before_build` =
+`recipes/meson-libpython.sh` and the setting `setup-args=--cross-file={libpython_cross}`. They are needed because an Android
+extension must link `libpython3.x.so` (the build uses `-Wl,--no-undefined`) and meson does not add it. Do NOT pass
+`-Dc_link_args=-lpython3.14` yourself: it replaces the exported LDFLAGS (including the `-L` folder holding libpython) and every
+meson link test then fails. Consequences: a meson package with nothing special needs no recipe at all, and a recipe lists only
+what is special about its package (numpy.json has no libpython lines). The package's own `config-settings` are replaced by the
+recipe's (cibuildwheel offers no merge), so copy over any the build needs. `{"auto": "off"}` in a recipe turns all this off.
 
 **numpy and `backtrace`.** numpy's temporary-elision code calls `backtrace()`, which Android's libc only has from API 33, so
 linking `_multiarray_umath` fails ("undefined symbol: backtrace"). `recipes/numpy-no-backtrace.sh` (a before_build step, run in the
 extracted sdist) switches that block off so numpy uses its built-in fallback; only a small optimisation for in-place array
 expressions is lost. It stops the build if numpy's source no longer matches, so a new numpy release cannot silently skip it.
+
+## Adding a package: the workflow
+
+1. Add it to `wanted.txt` and run the workflow. Dependencies are built first (`tools/resolve_deps.py`).
+2. If it fails, the log ends with `diagnose: likely causes`: the cause and the recipe line that usually fixes it
+   (`tools/diagnose_log.py` does the same on a downloaded log or log zip: `python tools/diagnose_log.py logs.zip`).
+3. Put the fix in `recipes/<package>.json` (keys: `before_build`, `environment`, `config_settings`, `repair_wheel`, `auto`).
+   Typical fixes, in the order they are usually needed:
+   - the project's own Linux/macOS before-build step breaks: `"before_build": "true"` plus its no-BLAS-style switch
+   - the build runs a probe that cannot run when cross-compiling: a `.cross` file with the answer (`numpy-android.cross`)
+   - a native library is missing: build it in `before_build` (`libffi.sh` is the template) and append its lib folder to `$PYFORGE_LIBDIRS` so `repair.sh` bundles the `.so`
+   - a libc function does not exist at API 24: patch the block out in `before_build` (`numpy-no-backtrace.sh`)
+4. Only step 3's patches are package-specific; everything else is shared, so each new package usually needs less than the last.
+
+## Not building twice
+
+- **Reuse:** the workflow downloads the wheels already published on `gh-pages` into `existing/`. A package whose same version
+  (and Python/ABI) is there is not built again (`tools/reuse.py`); the log says `reusing <wheel>`. A new release of a package
+  is a new version, so it is built.
+- **Rebuild on purpose:** run the workflow with the `force` input (`numpy opencv-python`, or `all`). Needed after a recipe
+  change, because an existing wheel is trusted as is.
+- **Pinned build-time numpy:** cibuildwheel installs the Android numpy wheel of exactly the version in the package's build
+  environment. opencv-python pins `numpy==2.3.2` there, so `build_wheels.py` reads the pins from the package's
+  `pyproject.toml` and builds (or reuses) that numpy version first. Several numpy versions can live in the wheelhouse side by side.

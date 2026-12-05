@@ -8,12 +8,18 @@
 # Each requested package's dependencies are resolved first (tools/resolve_deps.py), and every one without a
 # pure-Python wheel on PyPI is built too, so installing one package finds the whole tree in the index.
 # Pure-Python packages that already have a wheel on PyPI need no building (PyForge takes them from there).
+# A package whose same version is already published on gh-pages is not built again (tools/reuse.py); the "force"
+# input rebuilds named packages (after a recipe fix).
 name: Build wheels
 on:
   workflow_dispatch:
     inputs:
       packages:
         description: "Requirements, one per line (empty = use wanted.txt from the repo)"
+        required: false
+        default: ""
+      force:
+        description: "Packages to rebuild even if the same version was already published (names separated by spaces; 'all' = everything). Needed after a recipe changes."
         required: false
         default: ""
       chaquopy_target:
@@ -38,8 +44,18 @@ jobs:
       - run: pip install "cibuildwheel>=3.2"
       - name: Add the dependencies that need building
         run: python tools/resolve_deps.py req.txt req_all.txt
+      - name: Reuse the wheels already published
+        run: |
+          mkdir -p existing
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch --depth 1 origin gh-pages
+            git archive FETCH_HEAD wheels 2>/dev/null | tar -x -C existing --strip-components=1 || true
+          fi
+          echo "Already published:"; ls existing || true
       - name: Build (Python 3.14, Kivy preview)
-        run: python tools/build_wheels.py req_all.txt wheelhouse
+        env:
+          PYFORGE_FORCE: ${{ inputs.force }}
+        run: python tools/build_wheels.py req_all.txt wheelhouse existing
       - uses: actions/upload-artifact@v4
         with: { name: wheels-kivy, path: wheelhouse/*.whl }
 
@@ -81,10 +97,20 @@ jobs:
           printf '#!/bin/sh\nexec %s -f "$@"\n' "$(command -v ln)" > "$HOME/shim/ln"
           chmod +x "$HOME/shim/ln"
           echo "$HOME/shim" >> "$GITHUB_PATH"
+      - name: Reuse the wheels already published
+        run: |
+          mkdir -p existing
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch --depth 1 origin gh-pages
+            git archive FETCH_HEAD wheels 2>/dev/null | tar -x -C existing --strip-components=1 || true
+          fi
+          echo "Already published:"; ls existing || true
       - name: Build (Python 3.12, PyForge's own)
+        env:
+          PYFORGE_FORCE: ${{ inputs.force }}
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          python tools/build_chaquopy_wheels.py req_all.txt wheelhouse chaquopy
+          python tools/build_chaquopy_wheels.py req_all.txt wheelhouse chaquopy existing
       - uses: actions/upload-artifact@v4
         with: { name: wheels-chaquopy, path: wheelhouse/*.whl }
 

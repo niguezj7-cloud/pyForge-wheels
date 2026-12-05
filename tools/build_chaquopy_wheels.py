@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build Android wheels for Chaquopy's Python 3.12 (PyForge's own interpreter), arm64, with Chaquopy's build-wheel.py.
 
-    python3 tools/build_chaquopy_wheels.py wanted.txt wheelhouse path/to/chaquopy-checkout
+    python3 tools/build_chaquopy_wheels.py wanted.txt wheelhouse path/to/chaquopy-checkout [existing]
 
 The tool lives in the Chaquopy repository (server/pypi/build-wheel.py, documented in README-old.md there). It
 takes a recipe directory per package: for each requirement this writes a minimal one (``meta.yaml`` with the
@@ -27,8 +27,11 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from reuse import find_existing, forced
+
 NATIVE_INDEX = "https://chaquo.com/pypi-13.1/"  # what PyForge's Pip also reads
 PYTHON = "3.12"
+PY_TAG = "cp312"
 ABI = "arm64-v8a"
 
 
@@ -164,8 +167,11 @@ def write_recipe(pypi_dir, name, version, git=None, tag=None):
     return d
 
 
-def build_one(req, pypi_dir, out):
-    """Wheel names copied to `out` for one requirement; raises on failure."""
+def build_one(req, pypi_dir, out, existing=None):
+    """Wheel names copied to `out` for one requirement; None when there is nothing to build; raises on failure.
+
+    A wheel of the same version in `existing` (the wheels published earlier) is reused: it goes into the tool's
+    dist folder, where a later package that needs it finds it, and nothing is built or copied to `out`."""
     from packaging.requirements import Requirement
     pypi_dir = Path(pypi_dir)
     wanted = Requirement(req)
@@ -198,7 +204,17 @@ def build_one(req, pypi_dir, out):
             write_recipe(pypi_dir, name, version, override["git"], tag)
         else:
             write_recipe(pypi_dir, name, version)
+    version_now = have if have is not None else version  # the version about to be built
     dist = pypi_dir / "dist"
+    if version_now and not forced(name):
+        done = find_existing(name, version_now, [existing, out], PY_TAG)
+        if done:
+            print(f"{name} {version_now}: reusing {done.name} (built earlier; PYFORGE_FORCE={name} rebuilds it)",
+                  flush=True)
+            target = dist / norm(name)
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(done, target / done.name)
+            return None
     before = set(dist.rglob("*.whl")) if dist.exists() else set()
     subprocess.run([sys.executable, "build-wheel.py", "--python", PYTHON, "--abi", ABI, norm(name)],
                    cwd=pypi_dir, check=True)
@@ -213,16 +229,17 @@ def build_one(req, pypi_dir, out):
 
 
 def main(argv):
-    if len(argv) != 4:
+    if len(argv) not in (4, 5):
         sys.exit(__doc__)
     reqs, out, checkout = read_requirements(argv[1]), Path(argv[2]), Path(argv[3])
+    existing = Path(argv[4]) if len(argv) == 5 else None
     pypi_dir = checkout / "server" / "pypi"
     out.mkdir(parents=True, exist_ok=True)
     built, skipped, failed = [], [], []
     for req in reqs:
         print(f"\n=== {req} (Chaquopy {PYTHON}) ===", flush=True)
         try:
-            got = build_one(req, pypi_dir, out)
+            got = build_one(req, pypi_dir, out, existing)
             if got is None:
                 skipped.append(req)
             else:
@@ -231,7 +248,7 @@ def main(argv):
             print(f"FAILED {req}: {e}", flush=True)
             failed.append(req)
     print("\nBuilt:", ", ".join(built) or "-")
-    print("Skipped (pure Python or already on Chaquopy):", ", ".join(skipped) or "-")
+    print("Skipped (pure Python, already on Chaquopy, or built earlier):", ", ".join(skipped) or "-")
     print("Failed:", ", ".join(failed) or "-")
     return 1 if reqs and not built and not skipped else 0
 
