@@ -35,3 +35,9 @@ wheel, so `numpy.json` replaces both (a no-op before-build; `allow-noblas=true`)
 `numpy.json` also passes `numpy-android.cross`: numpy's meson build runs a test program to learn the `long double` format,
 which a cross build cannot do, so the file states it (`IEEE_QUAD_LE` for arm64 Android). Other packages that fail with
 "Can not run test applications in this cross environment" need a similar entry in a cross file.
+
+**Meson packages (numpy, pandas, scipy, ...) and libpython.** An Android extension module must link `libpython3.14.so`
+(the build uses `-Wl,--no-undefined`), and meson does not add it, so every extension fails to link with
+"undefined symbol: PyExc_..." / "PyMem_...". These recipes pass `setup-args=-Dc_link_args=-lpython3.14` and
+`-Dcpp_link_args=-lpython3.14` (the `-L` for the folder is already in LDFLAGS). Copy that for any other meson-based package.
+Note `config_settings` in a recipe REPLACES the project's own, so keep what it set (pandas: `compile-args=-v`).

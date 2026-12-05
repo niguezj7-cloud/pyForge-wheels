@@ -1,0 +1,1 @@
+{"config_settings": "compile-args=-v setup-args=-Dc_link_args=-lpython3.14 setup-args=-Dcpp_link_args=-lpython3.14"}
