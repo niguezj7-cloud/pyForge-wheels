@@ -1,0 +1,6 @@
+# Extra meson cross file for numpy on Android arm64 (passed with setup-args=--cross-file=...).
+# numpy's build normally RUNS a small program to find the `long double` format, which a cross build cannot do
+# ("meson.build:507: ERROR: Can not run test applications in this cross environment"). aarch64 Android's long double
+# is IEEE 754 quad precision, little-endian.
+[properties]
+longdouble_format = 'IEEE_QUAD_LE'

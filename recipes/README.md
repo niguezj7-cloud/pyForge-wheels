@@ -31,3 +31,7 @@ numpy's, for example, runs a before-build script that downloads OpenBLAS and bui
 wheel, so `numpy.json` replaces both (a no-op before-build; `allow-noblas=true`). `build_wheels.py` also sets
 `CIBW_TEST_SKIP=*` (Android tests need an emulator) and `PIP_FIND_LINKS=<wheelhouse>`, so a package built later in the same run
 (pandas) finds its dependencies' Android wheels (numpy) there. List dependencies first (`resolve_deps.py` does).
+
+`numpy.json` also passes `numpy-android.cross`: numpy's meson build runs a test program to learn the `long double` format,
+which a cross build cannot do, so the file states it (`IEEE_QUAD_LE` for arm64 Android). Other packages that fail with
+"Can not run test applications in this cross environment" need a similar entry in a cross file.

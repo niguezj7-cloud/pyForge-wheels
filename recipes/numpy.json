@@ -1,2 +1,2 @@
 {"before_build": "true",
- "config_settings": "setup-args=-Dallow-noblas=true setup-args=-Duse-ilp64=false build-dir=build"}
+ "config_settings": "setup-args=-Dallow-noblas=true setup-args=-Duse-ilp64=false setup-args=--cross-file={recipes}/numpy-android.cross build-dir=build"}
