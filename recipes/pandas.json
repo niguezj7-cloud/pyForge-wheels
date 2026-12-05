@@ -1,1 +1,2 @@
-{"config_settings": "compile-args=-v setup-args=-Dc_link_args=-lpython3.14 setup-args=-Dcpp_link_args=-lpython3.14"}
+{"before_build": "bash {recipes}/meson-libpython.sh",
+ "config_settings": "compile-args=-v setup-args=--cross-file={libpython_cross}"}

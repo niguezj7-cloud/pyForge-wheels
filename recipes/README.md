@@ -38,6 +38,9 @@ which a cross build cannot do, so the file states it (`IEEE_QUAD_LE` for arm64 A
 
 **Meson packages (numpy, pandas, scipy, ...) and libpython.** An Android extension module must link `libpython3.14.so`
 (the build uses `-Wl,--no-undefined`), and meson does not add it, so every extension fails to link with
-"undefined symbol: PyExc_..." / "PyMem_...". These recipes pass `setup-args=-Dc_link_args=-lpython3.14` and
-`-Dcpp_link_args=-lpython3.14` (the `-L` for the folder is already in LDFLAGS). Copy that for any other meson-based package.
+"undefined symbol: PyExc_..." / "PyMem_...". Do NOT pass `-Dc_link_args=-lpython3.14`: it replaces the exported LDFLAGS
+(including the `-L` folder holding libpython) and all meson's own link tests then fail ("unable to find library
+-lpython3.14", "Function `sin` not found"). Instead `before_build` runs `recipes/meson-libpython.sh`, which writes a meson
+cross file with the LDFLAGS plus `-lpython3.x`, and `config_settings` passes it: `setup-args=--cross-file={libpython_cross}`
+(`build_wheels.py` fills in the path). Copy both lines for any other meson-based package.
 Note `config_settings` in a recipe REPLACES the project's own, so keep what it set (pandas: `compile-args=-v`).

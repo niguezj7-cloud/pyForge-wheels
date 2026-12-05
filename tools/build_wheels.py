@@ -164,6 +164,12 @@ def build_one(req, work, out):
     env["PIP_FIND_LINKS"] = " ".join(find_links)
     # Every wheel goes through recipes/repair.sh: libraries a recipe built (listed in the PYFORGE_LIBDIRS file) are
     # bundled into the wheel. A recipe can replace the whole command with a "repair_wheel" entry.
+    # meson packages: recipes/meson-libpython.sh writes this cross file (before_build); recipes pass it as {libpython_cross}
+    libpython_cross = (Path(work) / f"meson-libpython-{name}.cross").resolve()
+    env["PYFORGE_MESON_CROSS"] = str(libpython_cross)
+    for key in ("CIBW_BEFORE_BUILD", "CIBW_CONFIG_SETTINGS"):
+        if key in env:
+            env[key] = env[key].replace("{libpython_cross}", str(libpython_cross))
     libdirs = Path(work) / f"libdirs-{name}.txt"
     libdirs.write_text("", encoding="utf-8")
     env["PYFORGE_LIBDIRS"] = str(libdirs)
