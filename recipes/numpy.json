@@ -1,2 +1,2 @@
-{"before_build": "bash {recipes}/meson-libpython.sh",
+{"before_build": "bash {recipes}/meson-libpython.sh && bash {recipes}/numpy-no-backtrace.sh {package}",
  "config_settings": "setup-args=-Dallow-noblas=true setup-args=-Duse-ilp64=false setup-args=--cross-file={recipes}/numpy-android.cross setup-args=--cross-file={libpython_cross} build-dir=build"}

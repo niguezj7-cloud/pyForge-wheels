@@ -44,3 +44,8 @@ which a cross build cannot do, so the file states it (`IEEE_QUAD_LE` for arm64 A
 cross file with the LDFLAGS plus `-lpython3.x`, and `config_settings` passes it: `setup-args=--cross-file={libpython_cross}`
 (`build_wheels.py` fills in the path). Copy both lines for any other meson-based package.
 Note `config_settings` in a recipe REPLACES the project's own, so keep what it set (pandas: `compile-args=-v`).
+
+**numpy and `backtrace`.** numpy's temporary-elision code calls `backtrace()`, which Android's libc only has from API 33, so
+linking `_multiarray_umath` fails ("undefined symbol: backtrace"). `recipes/numpy-no-backtrace.sh` (a before_build step, run in the
+extracted sdist) switches that block off so numpy uses its built-in fallback; only a small optimisation for in-place array
+expressions is lost. It stops the build if numpy's source no longer matches, so a new numpy release cannot silently skip it.
