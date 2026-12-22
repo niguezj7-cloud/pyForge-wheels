@@ -176,9 +176,9 @@ def build_one(req, pypi_dir, out, existing=None):
     pypi_dir = Path(pypi_dir)
     wanted = Requirement(req)
     override = load_overrides().get(norm(wanted.name))
-    have = None if override else existing_recipe_version(pypi_dir, wanted.name)
+    have = existing_recipe_version(pypi_dir, wanted.name)
     if have is not None:  # Chaquopy's own recipe: use it as is, at the version it pins
-        name = wanted.name
+        name, override = wanted.name, None  # overrides.json must not replace a tested Chaquopy recipe
         if have and not wanted.specifier.contains(have, prereleases=True):
             raise RuntimeError(f"Chaquopy's own recipe builds {name} {have}, which does not satisfy "
                                f"{wanted.specifier}; a newer version needs a newer recipe from Chaquopy")

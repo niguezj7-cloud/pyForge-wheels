@@ -266,6 +266,8 @@ def build_one(req, work, out, existing=None, reused=None, done_pins=None):
     recipe, notes = apply_auto_defaults(recipe, build_backend(source))
     for note in notes:
         print(f"auto: {note}", flush=True)
+    if recipe.get("before_all"):  # replaces the package's own [tool.cibuildwheel] before-all
+        env["CIBW_BEFORE_ALL"] = recipe["before_all"]
     if recipe.get("before_build"):
         env["CIBW_BEFORE_BUILD"] = recipe["before_build"]
     if recipe.get("environment"):

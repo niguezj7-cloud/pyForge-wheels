@@ -1,0 +1,3 @@
+{"before_all": "true",
+ "before_build": "bash {recipes}/pillow-deps.sh",
+ "config_settings": "raqm=disable imagequant=disable platform-guessing=disable"}

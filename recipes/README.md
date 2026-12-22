@@ -4,6 +4,7 @@
 
     {"before_build": "bash {recipes}/libffi.sh",   // runs before the build, inside the Android build environment
      "environment": "FOO=bar",                      // optional CIBW_ENVIRONMENT
+     "before_all": "true",                          // optional CIBW_BEFORE_ALL
      "config_settings": "setup-args=-Dfoo=true"}    // optional CIBW_CONFIG_SETTINGS (replaces the project's own)
 
 `{recipes}` is replaced by this folder's absolute path. The scripts can use the variables cibuildwheel exports
