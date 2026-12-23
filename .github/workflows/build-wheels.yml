@@ -128,7 +128,7 @@ jobs:
       - name: Publish to the gh-pages index
         run: |
           set -e
-          ls -l wheelhouse
+          ls -l wheelhouse/*.whl 2>/dev/null || { echo "no new wheels to publish"; exit 0; }
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
             git fetch origin gh-pages
